@@ -1,8 +1,12 @@
 # CSE4186 Capstone Design — 4D Radar Tools
 
-RETINA-4SN 레이더가 보내는 3차원 포인트 클라우드를 Windows PC에서 확인하고 녹화하는 도구다. 녹화 파일(`.pcr`)을 다시 TCP로 송출하면 센서 없이도 같은 장면으로 수신 프로그램을 반복 시험할 수 있다.
+4D Radar Tools는 RETINA-4SN 레이더의 3차원 포인트 클라우드를 수집하고 재생하는 Windows용 도구다. Radar Studio로 센서 데이터를 확인하고 녹화한 뒤 Radar Emulator로 녹화 파일(`.pcr`)을 TCP로 송출한다. 같은 장면을 반복 재생할 수 있어 센서가 없는 환경에서도 수신 프로그램을 시험할 수 있다.
 
-2026년 2학기 서강대학교 캡스톤디자인 [ElevSafe](https://github.com/jin-1031/CSE4186_ElevSafe_4D_Radar)에서 엘리베이터 승객의 탑승과 낙상 장면을 수집하고 재현하는 데 사용했다. [원본 프로젝트](https://github.com/dandevlog0206/sg-radar-tools)의 Studio와 Emulator를 기반으로 김진이 녹화 안정성, 분석용 데이터 변환과 증강, 시연 재생 제어를 개선했다.
+2026년 2학기 서강대학교 캡스톤디자인 [ElevSafe](https://github.com/jin-1031/CSE4186_ElevSafe_4D_Radar)에서 승객의 탑승과 낙상 장면을 녹화하고, 인식 알고리즘과 문 모형의 동작을 검증하는 데 사용하였다.
+
+**김진 담당 업무**
+
+[기존 Radar Studio와 Emulator](https://github.com/dandevlog0206/sg-radar-tools)의 통신 및 녹화 개선, PCR 변환·증강 도구 개발, ElevSafe 시연용 재생 제어 구현
 
 [빠른 시작](#빠른-시작) · [담당 구현](#담당-구현) · [검증 결과](#검증-결과) · [병합된 PR](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pulls?q=is%3Apr+author%3Ajin-1031+is%3Amerged)
 
@@ -22,42 +26,48 @@ RETINA-4SN 레이더가 보내는 3차원 포인트 클라우드를 Windows PC�
 
 </details>
 
-## 담당 구현
+## 세부 구현 내용
 
-원본 Studio는 센서 탐색, 3D 시각화, 통계 조회, 여러 세션의 녹화와 편집을 지원한다. 원본 Emulator는 녹화 파일을 레이더와 호환되는 TCP 패킷으로 송출한다. 이 포크에서 변경한 부분은 다음과 같다.
+원본 Studio는 센서 탐색, 3D 시각화, 통계 조회와 녹화 세션 편집을 지원한다. 원본 Emulator는 녹화 데이터를 센서와 호환되는 TCP 패킷으로 송출한다.
 
-### 연결이 끊겼을 때 녹화 데이터 보존
+### TCP 연결 복구와 녹화 데이터 보존
 
-연결 종료 원인을 구분하기 위해 TCP 오류 코드, 연결 유지 시간, 마지막 데이터와 정상 프레임을 받은 시점, 사용자 종료 여부를 기록했다. 예기치 않은 종료에는 마지막 센서 IP로 최대 5회 재접속한다. 첫 정상 프레임을 받아야 복구로 판단한다.
+실측 중 TCP 연결이 간헐적으로 끊겼으나 기존 로그로는 사용자가 연결을 종료한 경우와 통신 오류를 구분하기 어려웠다. 오류 코드와 연결 유지 시간, 마지막 데이터 및 정상 프레임 수신 시각, 사용자 종료 요청 여부를 로그에 추가하였다.
 
-녹화 도중 연결이 끊기면 그때까지의 세션을 메모리에 남긴다. 복구 후 사용자가 다시 Record를 누르면 새 세션에서 시작해 단절 전후의 데이터가 섞이지 않는다. [연결 복구와 세션 보존 #3](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/3)
+비정상 종료 시 마지막 센서 IP로 최대 5회 재접속하고 첫 정상 프레임을 수신하면 연결이 복구된 것으로 판정하도록 하였다. 녹화 중이던 세션은 메모리에 보존하고, 재연결 후 사용자가 녹화를 시작하면 새 세션에 기록하도록 하였다. [연결 복구와 세션 보존 #3](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/3)
 
 ### 화면 갱신과 녹화 분리
 
-Studio를 최소화하거나 포인트 클라우드 창을 접어도 녹화가 이어지도록 수신 콜백에서 파싱한 프레임을 FIFO에 넣고 렌더링 전에 세션에 반영했다. 큐 한도를 넘으면 이미 받은 데이터를 보존하고 녹화가 불완전하다는 기록을 남긴다. 패킷 길이와 Target 영역의 경계 검사도 보강했다. [파서 및 녹화 경로 개선 #4](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/4)
+Studio를 최소화하거나 포인트 클라우드 창을 접어도 녹화가 계속되도록 수신과 화면 표시를 분리하였다. 수신 콜백에서 파싱한 프레임을 FIFO에 넣고 메인 루프에서 화면을 그리기 전에 녹화 세션에 반영한다. 큐 한도를 초과하면 이미 받은 프레임을 보존하고 녹화를 중단한다.
+
+패킷 길이와 Target 영역의 경계를 검사하고, 손상된 패킷을 수신한 경우 다음 패킷의 시작 위치를 다시 찾도록 수정하였다. [파서 및 녹화 경로 개선 #4](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/4)
 
 ### PCR 변환과 증강
 
-팀원이 Python에서 측정값을 분석할 수 있도록 기존 PCR 로더에 CSV 변환 기능을 추가했다. 프레임 번호와 포인트 순서를 유지하고, 녹화된 시간 간격을 누적해 마이크로초 단위로 기록했다. [CSV 변환 #1](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/1) · [시간 단위 수정 #2](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/2)
+신호처리 담당자가 녹화 데이터를 분석할 수 있도록 기존 PCR 로더에 CSV 변환 기능을 추가하였다. 프레임 번호와 포인트 순서를 유지하고, 프레임 간 시간차를 누적하여 세션 시작 이후의 경과 시간을 마이크로초 단위로 기록하였다. [CSV 변환 #1](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/1) · [시간 단위 수정 #2](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/2)
 
-포인트나 프레임이 일부 누락되는 조건을 같은 장면에서 비교할 수 있도록 증강 도구를 개발했다. 원본 해시, 난수 시드와 변형 조건을 기록하고 결과를 별도 PCR로 저장한다. 승객 이동이나 회전 등 공간 변형에는 검토된 마스크와 공간 명세가 필요하다. [증강 도구 #6](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/6)
+같은 장면에서 포인트 손실과 프레임 누락이 인식 결과에 미치는 영향을 비교하기 위해 PCR 증강 도구를 개발하였다. 원본 파일의 해시, 난수 시드와 변형 조건을 기록하고 결과를 별도 PCR에 저장한다. 승객의 위치나 방향을 변경할 때는 검토된 마스크와 공간 명세가 필요하다. [증강 도구 #6](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/6)
+
+증강 파일을 생성하는 작업은 이 저장소에서 수행하며, 낙상 및 부동 감지 결과는 [ElevSafe 자동 평가 도구](https://github.com/Whfflekdy/ElevSafe/pull/77)에서 실측 결과와 구분하여 집계한다.
 
 ### ElevSafe 시연 재생 제어
 
-문 모형이 준비되기 전에 녹화가 시작되지 않도록 런처 승인 후 첫 프레임을 송출하게 했다. 장면 선택과 재생 요청마다 번호를 부여해 사용자가 장면을 바꾼 경우와 통신이 끊긴 경우를 백엔드가 구분할 수 있게 했다. [재생 승인 #7](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/7) · [장면 전환 처리 #9](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/9)
+문 모형이 초기 위치에 도달하기 전에 녹화 장면이 재생되는 문제를 방지하기 위해 런처의 승인을 받은 후 첫 프레임을 송출하도록 구현하였다. 장면을 선택하거나 다시 재생할 때마다 요청 번호를 갱신하고, 마지막 선택 번호를 백엔드에 전달하여 장면 전환과 통신 장애를 구분하였다. [재생 승인 #7](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/7) · [장면 전환 처리 #9](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/9)
 
-Windows에서는 한글 파일명 입력과 저장 경로 처리를 개선하고, 실행 위치가 달라져도 Emulator가 폰트 파일을 찾도록 수정했다. 포트 바인딩 실패 시 주소와 오류 코드도 출력한다. [경로 처리 및 진단 #8](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/8)
+### Windows 파일 경로 및 실행 오류 처리
+
+한글 파일명을 입력할 때 발생하는 오류를 줄이기 위해 UI의 UTF-8 문자열을 Windows 파일 경로 형식으로 변환하고 저장 전에 파일명을 검사하도록 하였다. Emulator는 실행 파일 위치를 기준으로 폰트를 탐색하며, 서버 시작에 실패하면 오류가 발생한 단계와 주소, 포트, 오류 코드를 기록한다. [경로 처리 및 진단 #8](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/8)
 
 ## 검증 결과
 
 | 시험 | 확인한 결과 |
 | --- | --- |
-| 실측 PCR을 CSV로 변환 | 426프레임의 포인트 397,558개를 원본과 대조해 값과 순서가 일치했다. |
-| Emulator 종료 후 재시작 | 재연결 후 이전 세션을 보존하고 새 세션을 녹화했다. 저장한 PCR을 다시 열어 재생했다. |
+| 실측 PCR을 CSV로 변환 | 426프레임에 포함된 포인트 397,558개의 값과 순서가 원본과 일치하였다. |
+| Emulator 종료 후 재시작 | 재연결 후에도 이전 세션이 유지되었다. 새 세션을 녹화한 뒤 저장한 PCR을 다시 열어 재생하였다. |
 | Studio 최소화 및 창 접기 | 화면을 갱신하지 않는 동안에도 녹화가 이어졌다. |
 | ElevSafe 시연 모드 | `S4-3_t02`의 0번부터 1460번 프레임까지 송출한 뒤 같은 승인으로 추가 송출되지 않았다. |
 
-자동 재연결은 Emulator로 시험했다. 실제 센서와의 장시간 연결 안정성은 별도 검증이 필요하다.
+자동 재연결 시험에는 Radar Emulator를 사용하였다. 실제 센서에서 연결이 끊긴 원인은 특정하지 못하였으며, 장시간 운용 시의 복구 동작은 별도 검증이 필요하다.
 
 ## 빠른 시작
 
@@ -68,37 +78,37 @@ Windows에서는 한글 파일명 입력과 저장 경로 처리를 개선하고
 - Git for Windows: 저장소 다운로드용
 - Python: PCR 읽기·CSV 변환·증강 CLI에 필요
 
-C++ 프로젝트는 C++20을 사용합니다. Asio, GLFW, Dear ImGui, ImPlot/ImPlot3D, zstd는
-`common/thirdparty/`에 포함되어 있으며 CMake나 별도 패키지 설치 없이 빌드합니다.
-Python 로더는 `compression.zstd`가 있는 Python 3.14 이상을 사용하거나 `zstandard` 패키지가 필요합니다.
+C++ 프로젝트는 C++20을 사용한다. Asio, GLFW, Dear ImGui, ImPlot/ImPlot3D, zstd는
+`common/thirdparty/`에 포함되어 있으며 CMake나 별도 패키지 설치 없이 빌드한다.
+Python 로더는 Python 3.14 이상의 `compression.zstd` 또는 별도로 설치한 `zstandard` 패키지를 사용한다.
 
-Studio와 Emulator는 솔루션에서 빌드한다. PCR 증강용 C++ 실행 파일은 [별도 CMake 빌드](tools/pcr/AUGMENTATION.md)가 필요하다.
+Studio와 Emulator는 Visual Studio 솔루션에서 빌드한다. PCR 증강 도구의 C++ 실행 파일은 [CMake로 별도 빌드](tools/pcr/AUGMENTATION.md)한다.
 
 ### 다운로드와 빌드
 
-일반 PowerShell에서 사용자 포크를 내려받습니다.
+일반 PowerShell에서 저장소를 내려받는다.
 
 ```powershell
 git clone https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools.git CSE4186_ElevSafe_Radar_Tools
 Set-Location .\CSE4186_ElevSafe_Radar_Tools
 ```
 
-기존 설치는 변경사항을 보존한 뒤 저장소 루트의 main 브랜치에서 `git pull --ff-only origin main`으로 갱신합니다.
+이미 내려받은 경우에는 로컬 변경 사항을 보존한 후 `main` 브랜치에서 `git pull --ff-only origin main`으로 갱신한다.
 
-Visual Studio에서 `sg-radar-tools.slnx`를 열고 **Release | x64**로 솔루션을 빌드합니다.
-명령줄에서는 **Developer PowerShell for VS 2022**를 열고 저장소 루트에서 실행합니다.
+Visual Studio에서 `sg-radar-tools.slnx`를 열고 **Release | x64**로 솔루션을 빌드한다.
+명령줄에서는 **Developer PowerShell for VS 2022**를 열고 저장소 루트에서 실행한다.
 
 ```powershell
 MSBuild .\sg-radar-tools.slnx /p:Configuration=Release /p:Platform=x64
 ```
 
-출력 파일은 `bin/radar-studio/radar-studio.exe`와 `bin/radar-emulator/radar-emulator.exe`입니다.
-Debug 구성은 같은 폴더에 이름 끝이 `-debug.exe`인 파일을 생성합니다.
-재빌드 전에는 필요한 녹화를 저장하고 해당 프로그램을 정상 종료합니다.
+출력 파일은 `bin/radar-studio/radar-studio.exe`와 `bin/radar-emulator/radar-emulator.exe`이다.
+Debug 구성은 같은 폴더에 이름 끝이 `-debug.exe`인 파일을 생성한다.
+재빌드 전에는 필요한 녹화를 저장하고 해당 프로그램을 정상 종료한다.
 
 ### 프로그램 실행
 
-다음 명령은 각각 저장소 루트에서 실행합니다. 두 프로그램을 함께 사용할 때는 PowerShell 창을 나눕니다.
+각 명령은 저장소 루트에서 실행한다. 두 프로그램을 함께 사용할 경우 PowerShell 창을 두 개 연다.
 
 ```powershell
 Push-Location .\bin\radar-studio
@@ -123,95 +133,85 @@ Pop-Location
 <details>
 <summary>폰트, 한글 경로 및 포트 문제 해결</summary>
 
-Studio는 해당 실행 폴더를 작업 디렉터리로 사용합니다. Emulator는 저장소 루트에서 `.\bin\radar-emulator\radar-emulator.exe`로 실행해도 Font Awesome을 찾습니다. 두 프로그램 모두 `imgui.ini`는 작업 디렉터리 기준입니다.
+Studio의 작업 디렉터리는 실행 파일이 있는 폴더로 지정한다. Emulator는 저장소 루트에서도 실행할 수 있다. 두 프로그램은 작업 디렉터리에 `imgui.ini`를 저장한다.
 
-Emulator는 EXE 폴더에서 시작해 상위 폴더의 `asset/font/fa-solid-900.ttf`를 찾습니다. 배포 시 `bin/radar-emulator/radar-emulator.exe`와 저장소의 `asset/font/`를 같은 트리 안에 유지합니다. 아이콘이 빠지면 Emulator Console의 폰트 경로, 탐색 실패 및 병합 오류를 확인합니다. Windows의 Consolas와 맑은 고딕을 사용할 수 있으면 영문과 한글에 사용합니다.
+Emulator는 실행 파일이 있는 폴더부터 상위 폴더를 탐색하여 `asset/font/fa-solid-900.ttf`를 찾는다. 배포할 때는 `bin/radar-emulator/`와 `asset/font/`의 상대 위치를 유지한다. 아이콘이 표시되지 않으면 콘솔에서 폰트 경로와 병합 오류를 확인한다. 영문과 한글 표시에 각각 Consolas와 맑은 고딕을 사용할 수 있다.
 
-일반 모드의 Folder 입력과 PCR 이름은 UTF-8로 표시하고, 파일은 Windows 네이티브 경로로 엽니다. 한글·공백 경로를 사용할 수 있으며 입력 버퍼를 넘는 경로는 거부합니다. Windows 폴더 선택 대화상자는 시스템 코드 페이지에서 표현할 수 없는 문자를 잃을 수 있습니다. 이 경우 Folder 입력에 경로를 직접 붙여넣습니다.
+일반 모드에서는 한글과 공백이 포함된 경로를 사용할 수 있다. Windows 폴더 선택 창에서 일부 문자가 손실되는 경우 **Folder**에 경로를 직접 입력한다. 입력 버퍼보다 긴 경로는 사용할 수 없다.
 
-서버 시작이 실패하면 Console에서 `stage`, `address`, `port`, `code`, `category`, `message`를 확인합니다. 일반 모드는 HTTP 8000과 Radar TCP 29172를 모든 IPv4 인터페이스에 바인드합니다. ElevSafe 실행기의 `--exhibit` 모드는 HTTP 8000을 유지하고 Radar TCP 29172와 승인 채널 19800을 루프백에 바인드합니다. 시연 재생은 아래의 승인 및 종료 규칙을 따릅니다.
+서버 시작에 실패하면 콘솔의 `stage`, `address`, `port`, `code`, `category`, `message`를 확인한다. 일반 모드는 모든 IPv4 인터페이스에서 HTTP 8000과 레이더 TCP 29172를 사용한다. 시연 모드에서는 HTTP 8000을 유지하고 TCP 29172와 승인 채널 19800의 접속을 로컬 PC로 제한한다.
 
 </details>
 
 ## 실제 레이더 연결과 녹화
 
-PC와 센서를 같은 네트워크에 연결하고 실제 IP·서브넷을 확인합니다. Studio의 **Auto Connect**는 선택된 로컬 서브넷에서 TCP 29172와 HTTP 8000 응답을 검사합니다.
-각 탐색 probe의 제한시간은 1초이며 전체 서브넷 탐색 시간이 1초라는 뜻은 아닙니다.
-TCP 연결 성공만으로 HTTP 탐색이나 정상 프레임 수신을 보장하지 않으므로 Console과 점 갱신을 함께 확인합니다.
+PC와 센서를 같은 네트워크에 연결한다. Studio에서 **Auto Connect**를 선택하면 로컬 서브넷에서 TCP 29172와 HTTP 8000의 응답을 검사한다. 각 탐색 요청의 제한 시간은 1초다.
 
-Windows에서 처음 발견한 활성 비-loopback IPv4를 사용하므로 WSL·VPN 등 가상 어댑터가 선택될 수 있습니다.
-Console의 로컬 IP·mask·탐색 범위를 센서 네트워크와 비교합니다. 최초 연결용 직접 IP 입력 UI는 없습니다.
-네트워크가 맞는데 탐색이 실패하면 센서의 HTTP 서비스, 허용 IP, 방화벽 규칙을 확인합니다.
+### 센서를 찾지 못하는 경우
 
-녹화와 저장은 다음 순서로 진행합니다.
+Windows에서 처음 발견한 활성 IPv4 어댑터가 WSL 또는 VPN용일 수 있다. 콘솔의 로컬 IP와 서브넷 마스크, 탐색 범위를 센서의 네트워크 설정과 비교한다. 탐색 범위가 맞으면 센서의 HTTP 서비스와 허용 IP, 방화벽 규칙을 확인한다. 최초 연결 시 IP를 직접 지정하는 기능은 없다.
 
-1. 센서 연결 후 **Source > Sensor**에서 실시간 데이터가 계속 갱신되는지 확인합니다.
-2. **Recording**에서 녹화할 Session을 선택합니다.
-3. Point Cloud의 **Source > Current Session**으로 전환합니다.
-4. **Record**로 녹화를 시작하고 프레임 수가 증가하는지 확인합니다. 데이터는 먼저 메모리 Session에 쌓입니다.
-5. **Pause**로 녹화를 마친 뒤 **Recording**에서 폴더·파일명을 설정하고 **Save**를 누릅니다.
-6. 저장 파일과 Console의 성공 로그를 확인하고, 필요하면 **Open**으로 다시 읽어 봅니다.
+### 녹화 및 저장
 
-기본 저장 순서는 **Record → Pause → Save**입니다.
-Save는 선택 Session만이 아니라 Recorder의 전체 Session을 저장합니다.
-녹화 중 Save도 가능하지만 그 시점까지의 snapshot을 저장할 뿐 녹화를 끝내지는 않습니다.
-Open은 현재 녹화를 교체하고 Import는 Session을 가져옵니다. Open/Import와 내용 편집은 Pause 후 수행합니다.
+1. 센서 연결 후 **Source > Sensor**에서 실시간 데이터가 계속 갱신되는지 확인한다.
+2. **Recording**에서 녹화할 세션을 선택한다.
+3. Point Cloud의 **Source > Current Session**으로 전환한다.
+4. **Record**로 녹화를 시작하고 프레임 수가 증가하는지 확인한다. 이 단계에서는 녹화 데이터가 메모리에만 저장된다.
+5. **Pause**로 녹화를 마친 뒤 **Recording**에서 폴더·파일명을 설정하고 **Save**를 누른다.
+6. 저장 파일과 콘솔의 성공 로그를 확인하고, 필요하면 **Open**으로 다시 연다.
 
-연결 오류 시 녹화를 중단하고 기존 Session을 메모리에 보존합니다. 파일 저장은 사용자가 해야 합니다.
-재연결은 연결 종료 조건에 따라 2·4·8·15·30초 간격으로 최대 5회 시도하며 수동 Disconnect는 재시도하지 않습니다.
-연결이 복구돼도 녹화는 자동 재개되지 않습니다. 다음 Record는 새 Session에서 시작합니다.
-연결은 살아 있지만 데이터가 오지 않는 상황까지 자동 복구하는 기능은 없습니다.
+**Save**를 누르면 모든 세션이 한 파일에 저장된다. 녹화 중에 저장하면 해당 시점까지의 데이터만 기록되며 녹화는 계속된다.
 
-파싱에 성공한 프레임은 callback에서 녹화 FIFO에 접수하고, 메인 루프가 렌더링 전에 Session에 반영합니다.
-Studio가 최소화되거나 Point Cloud 창이 접혀도 이 경로는 유지됩니다.
-FIFO 한도는 대기·처리 중 프레임 512개 또는 계산된 데이터 64MiB입니다.
-한도를 넘으면 기존 접수분을 보존하고 불완전 상태로 녹화를 중단합니다. 완료된 Session 메모리는 별도로 누적됩니다.
+**Open**은 현재 녹화 내용을 교체하고 **Import**는 세션을 추가한다. 파일을 열거나 세션을 편집하기 전에 녹화를 일시 정지하고 필요한 데이터를 저장한다.
 
-Console의 `capture result`에서 `eligible`, `accepted`, `applied`, `enqueueFailed`, `pending`, `complete`, `error`를 확인합니다.
-`complete=0`은 불완전 녹화입니다. Save 성공 로그만으로 수신·녹화 전체가 완료됐다고 판단하지 않습니다.
-불완전 상태는 Console 진단으로 남고 PCR 1.0 파일에 별도 상태 필드를 추가하지 않습니다.
+### 연결 종료 및 불완전 녹화 확인
 
-새 빈 Session의 첫 `deltaUs`는 0이고 이후 값은 파싱 성공 시점 사이의 경과 시간입니다.
-파싱 실패가 있어도 다음 성공 프레임까지의 간격을 유지합니다. 센서 측정 시각이 아닌 PC 처리 시각입니다.
-Pause 후 기존 Session에 이어 기록할 때 Pause 전체 시간을 새로 더하지 않으므로 Session 길이는 전체 벽시계 시간과 다를 수 있습니다.
+연결 오류로 녹화가 중단되면 프로그램을 종료하기 전에 **Save**로 메모리에 남아 있는 세션을 저장한다. 재접속 간격은 2초, 4초, 8초, 15초, 30초다. 사용자가 직접 연결을 해제하거나 연결이 유지된 채 데이터만 들어오지 않는 경우에는 재접속하지 않는다.
+재연결 후 녹화는 자동으로 재개되지 않는다. **Record**를 누르면 새 세션이 시작된다.
+
+녹화 큐는 대기 및 처리 중인 프레임 512개 또는 데이터 64MiB까지 허용한다. 완료된 세션의 메모리는 별도로 누적된다.
+
+콘솔의 `capture result`에서 `eligible`, `accepted`, `applied`, `enqueueFailed`, `pending`, `complete`, `error`를 확인한다.
+파일 저장에 성공해도 `complete=0`이면 녹화가 불완전하다. 이 상태는 콘솔에만 기록되며 PCR 1.0 파일에는 저장되지 않는다.
+
+### 녹화 시간 기준
+
+새 세션의 첫 `deltaUs`는 0이다. 이후에는 PC에서 프레임 파싱에 성공한 시점 사이의 경과 시간을 기록한다. 중간에 파싱에 실패한 경우에도 다음 정상 프레임까지의 시간은 포함한다. 일시 정지한 세션에 이어서 녹화할 때는 정지 시간 전체를 더하지 않으므로 세션 길이와 실제 경과 시간이 다를 수 있다.
 
 <a id="csv-export"></a>
 
 ## PCR → CSV 변환
 
-저장소 루트의 일반 PowerShell에서 실행합니다. 아래 입력 PCR은 준비한 파일 경로로 바꿉니다.
-`compression.zstd`를 사용할 수 없는 Python 환경에서만 의존성을 설치합니다.
+저장소 루트에서 PowerShell을 실행하고 예시의 PCR 경로를 실제 파일 경로로 변경한다.
+`compression.zstd`를 사용할 수 없는 Python 환경에서만 의존성을 설치한다.
 
 ```powershell
 python -m pip install zstandard
 ```
 
-Session이 하나인 PCR은 자동으로 선택합니다. 출력 CSV는 기존 파일과 다른 이름을 사용합니다.
+세션이 하나인 PCR은 해당 세션을 자동으로 선택한다. 출력 경로에는 새 파일명을 지정한다.
 
 ```powershell
 python tools/pcr/pcr_to_csv.py "recordings/sample.pcr" "recordings/sample.csv"
 ```
 
-여러 Session이 있으면 0부터 시작하는 목록 index를 지정합니다. Session ID와는 구분합니다.
+여러 세션이 있으면 `--session`에 0부터 시작하는 목록 순번을 입력한다. 이 값은 세션 ID와 다를 수 있다.
 
 ```powershell
 python tools/pcr/pcr_to_csv.py "recordings/sample.pcr" "recordings/session0.csv" --session 0
 ```
 
-출력 컬럼은 다음과 같습니다.
+CSV의 각 행은 포인트 하나에 해당한다.
 
 ```csv
 frame,timestamp_us,x,y,z,doppler,power,target_id
 ```
 
-포인트 하나가 한 행입니다. 원본 프레임 번호와 포인트 값·Target ID를 유지하고 좌표나 단위를 변환하지 않습니다.
-float32 값은 `.9g`로 출력하며 Target 레코드 전체를 별도 CSV로 내보내는 기능은 아닙니다.
-`timestamp_us`는 선택 Session의 첫 프레임을 0으로 두고 두 번째 프레임부터 `delta_us`를 누적한 정수 µs입니다.
-첫 프레임 delta는 무시하고 Session마다 다시 0부터 시작합니다. 빈 프레임은 행을 만들지 않지만 시간 누적에는 포함합니다.
-기존 `timestamp_ms` CSV와 단위가 다르므로 사용하는 분석 코드의 컬럼과 단위를 확인합니다.
+원본 프레임 번호와 포인트 순서, 좌표, 단위, Target ID를 유지한다. `float32` 값은 `.9g` 형식으로 출력한다. Target 레코드 전체는 내보내지 않는다.
 
-PCR 자체를 읽는 Python 예시는 `tools/pcr/example.py`, C++ Reader/Writer는
-`common/pcr/point_cloud_recorder.{h,cpp}`에 있습니다.
+`timestamp_us`는 선택한 세션의 첫 프레임을 0으로 두고 두 번째 프레임부터 `delta_us`를 누적한 값이다. 포인트가 없는 프레임도 시간 계산에 포함하되 CSV 행은 생성하지 않는다. 이전 형식의 `timestamp_ms`를 사용한 분석 코드는 시간 단위를 확인한다.
+
+Python 사용 예제는 `tools/pcr/example.py`, C++ 읽기 및 쓰기 코드는 `common/pcr/point_cloud_recorder.{h,cpp}`에 있다.
 
 ## PCR 증강
 
@@ -227,29 +227,21 @@ python -B tools/pcr/pcr_augment.py augment $source --output C:\data\run-01 --ses
 
 [ElevSafe 실행 가이드](https://github.com/jin-1031/CSE4186_ElevSafe_4D_Radar/blob/main/deploy/exhibit/RUNBOOK.md)에 따라 시연 패키지를 준비한다. 일반 모드로 실행한 Emulator는 먼저 종료한다.
 
-ElevSafe의 공통 실행기가 `radar-emulator.exe --exhibit`를 실행하면, 지정된 녹화 폴더의
-회차별 PCR이 상대 경로 이름으로 표시됩니다. Default record 또는 Launchpad에서 선택하고,
-같은 파일을 다시 처음부터 재생하려면 **Replay selected scenario**를 누릅니다. Launchpad의
-선택은 시연 모드에서 유지됩니다.
+런처가 `radar-emulator.exe --exhibit`를 실행하면 회차별 PCR이 상대 경로로 표시된다. **Default record** 또는 **Launchpad**에서 장면을 선택한다. 시연 모드에서는 버튼을 놓아도 선택이 유지된다.
 
-시연 모드에서는 레이더 TCP 29172를 loopback에 바인딩합니다. 8000의 기존 상태 확인과
-레이더 패킷은 그대로 사용하며, 별도 loopback 19800의 인증된 `/v1` 제어로 송출을 승인합니다.
-`GET /v1/state`는 요청 번호, 선택된 PCR 경로, 단계, TCP 클라이언트 수, 마지막 명시적 선택 번호를 반환합니다.
-`streaming` 단계에서만 해당 PCR이 송출 중입니다. 승인과 갱신은 현재 요청 번호에 한하며,
-승인 전에는 프레임을 보내지 않습니다. 제어권이 만료되면 TCP 세션을 끊고 새 승인을 기다립니다.
-일반 실행 중에는 이 제어 포트를 열지 않습니다.
+시연 모드는 로컬 TCP 29172로 레이더 데이터를 송출하고 HTTP 8000으로 상태를 제공한다. 런처는 로컬 포트 19800의 인증된 `/v1` API로 재생을 승인한다. 일반 모드에서는 이 제어 포트를 열지 않는다.
 
-### 시연 모드 재생 종료
+`GET /v1/state`는 요청 번호, 선택한 PCR 경로, 재생 단계, TCP 클라이언트 수, 마지막 장면 선택 번호를 반환한다. `streaming` 단계에서만 프레임을 송출한다. 승인은 현재 요청에만 유효하며 기한이 만료되면 TCP 연결을 종료하고 새 승인을 기다린다.
 
-`--exhibit`는 기본으로 `Stop at end`를 사용합니다. 마지막 프레임을 한 번 전송한 뒤
-현재 승인으로는 더 이상 재생하지 않습니다. 같은 PCR을 다시 보려면 `Replay selected scenario`를 누르세요. 새 TCP 연결과 ElevSafe 런처의 승인을 거쳐 0번 프레임부터 시작합니다.
-일반 실행의 기본 루프는 그대로입니다.
+### 재생 종료 및 재시작
+
+시연 모드의 기본 설정은 `Stop at end`이다. 마지막 프레임을 한 번 송출한 후 재생을 종료한다. 같은 장면을 다시 보려면 **Replay selected scenario**를 누른다. 새 TCP 연결과 런처 승인을 거쳐 0번 프레임부터 재생한다. 일반 모드의 기본 반복 설정은 유지된다.
 
 ## 라이선스와 원본 출처
 
 원본: [dandevlog0206/sg-radar-tools](https://github.com/dandevlog0206/sg-radar-tools)
 포크: [jin-1031/CSE4186_ElevSafe_Radar_Tools](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools)
 
-코드는 [MIT License](LICENSE)를 따르며 원본 저작권 `Copyright (c) 2026 www.dandevlog.com`을 유지합니다.
-서드파티 라이선스는 [common/thirdparty/NOTICE.txt](common/thirdparty/NOTICE.txt)에 정리돼 있습니다.
-Font Awesome 폰트는 SIL OFL 1.1이며 [폰트 라이선스](asset/font/LICENSE.txt)를 함께 제공합니다.
+코드는 [MIT License](LICENSE)를 따르며 원본 저작권 `Copyright (c) 2026 www.dandevlog.com`을 유지한다.
+서드파티 라이선스는 [common/thirdparty/NOTICE.txt](common/thirdparty/NOTICE.txt)에 정리돼 있다.
+Font Awesome 폰트는 SIL OFL 1.1이며 [폰트 라이선스](asset/font/LICENSE.txt)를 함께 제공한다.
