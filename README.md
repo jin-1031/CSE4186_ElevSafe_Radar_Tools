@@ -6,9 +6,9 @@
 
 **김진 담당 업무**
 
-[기존 Radar Studio와 Emulator](https://github.com/dandevlog0206/sg-radar-tools)의 통신 및 녹화 개선, PCR 변환·증강 도구 개발, ElevSafe 시연용 재생 제어 구현
+[Radar Studio와 Emulator](https://github.com/dandevlog0206/sg-radar-tools)의 TCP 연결 복구와 녹화 세션 관리, PCR 변환 및 증강 도구 개발, ElevSafe 시연용 재생 제어 구현
 
-[빠른 시작](#빠른-시작) · [담당 구현](#담당-구현) · [검증 결과](#검증-결과) · [병합된 PR](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pulls?q=is%3Apr+author%3Ajin-1031+is%3Amerged)
+[빠른 시작](#빠른-시작) · [세부 구현 내용](#세부-구현-내용) · [검증 결과](#검증-결과) · [병합된 PR](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pulls?q=is%3Apr+author%3Ajin-1031+is%3Amerged)
 
 | 목적 | 사용할 도구 | 사용 순서 |
 | --- | --- | --- |
@@ -28,11 +28,11 @@
 
 ## 세부 구현 내용
 
-원본 Studio는 센서 탐색, 3D 시각화, 통계 조회와 녹화 세션 편집을 지원한다. 원본 Emulator는 녹화 데이터를 센서와 호환되는 TCP 패킷으로 송출한다.
+Radar Studio는 센서 탐색, 3D 시각화, 통계 조회와 녹화 세션 편집을 지원한다. Radar Emulator는 녹화 데이터를 센서와 호환되는 TCP 패킷으로 송출한다.
 
 ### TCP 연결 복구와 녹화 데이터 보존
 
-실측 중 TCP 연결이 간헐적으로 끊겼으나 기존 로그로는 사용자가 연결을 종료한 경우와 통신 오류를 구분하기 어려웠다. 오류 코드와 연결 유지 시간, 마지막 데이터 및 정상 프레임 수신 시각, 사용자 종료 요청 여부를 로그에 추가하였다.
+사용자가 요청한 연결 종료와 통신 오류를 구분하기 위해 오류 코드, 연결 유지 시간, 마지막 데이터 및 정상 프레임 수신 시각, 사용자 종료 요청 여부를 기록한다.
 
 비정상 종료 시 마지막 센서 IP로 최대 5회 재접속하고 첫 정상 프레임을 수신하면 연결이 복구된 것으로 판정하도록 하였다. 녹화 중이던 세션은 메모리에 보존하고, 재연결 후 사용자가 녹화를 시작하면 새 세션에 기록하도록 하였다. [연결 복구와 세션 보존 #3](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/3)
 
@@ -40,11 +40,11 @@
 
 Studio를 최소화하거나 포인트 클라우드 창을 접어도 녹화가 계속되도록 수신과 화면 표시를 분리하였다. 수신 콜백에서 파싱한 프레임을 FIFO에 넣고 메인 루프에서 화면을 그리기 전에 녹화 세션에 반영한다. 큐 한도를 초과하면 이미 받은 프레임을 보존하고 녹화를 중단한다.
 
-패킷 길이와 Target 영역의 경계를 검사하고, 손상된 패킷을 수신한 경우 다음 패킷의 시작 위치를 다시 찾도록 수정하였다. [파서 및 녹화 경로 개선 #4](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/4)
+패킷 길이와 Target 영역의 경계를 검사하고, 손상된 패킷을 수신한 경우 다음 패킷의 시작 위치를 다시 찾는다. [파서 및 녹화 경로 #4](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/4)
 
 ### PCR 변환과 증강
 
-신호처리 담당자가 녹화 데이터를 분석할 수 있도록 기존 PCR 로더에 CSV 변환 기능을 추가하였다. 프레임 번호와 포인트 순서를 유지하고, 프레임 간 시간차를 누적하여 세션 시작 이후의 경과 시간을 마이크로초 단위로 기록하였다. [CSV 변환 #1](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/1) · [시간 단위 수정 #2](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/2)
+PCR을 CSV로 변환할 때는 프레임 번호와 포인트 순서를 유지하고, 프레임 간 시간차를 누적하여 세션 시작 이후의 경과 시간을 마이크로초 단위로 기록하였다. [CSV 변환 #1](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/1) · [마이크로초 단위 기록 #2](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/2)
 
 같은 장면에서 포인트 손실과 프레임 누락이 인식 결과에 미치는 영향을 비교하기 위해 PCR 증강 도구를 개발하였다. 원본 파일의 해시, 난수 시드와 변형 조건을 기록하고 결과를 별도 PCR에 저장한다. 승객의 위치나 방향을 변경할 때는 검토된 마스크와 공간 명세가 필요하다. [증강 도구 #6](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/6)
 
@@ -52,11 +52,11 @@ Studio를 최소화하거나 포인트 클라우드 창을 접어도 녹화가 �
 
 ### ElevSafe 시연 재생 제어
 
-문 모형이 초기 위치에 도달하기 전에 녹화 장면이 재생되는 문제를 방지하기 위해 런처의 승인을 받은 후 첫 프레임을 송출하도록 구현하였다. 장면을 선택하거나 다시 재생할 때마다 요청 번호를 갱신하고, 마지막 선택 번호를 백엔드에 전달하여 장면 전환과 통신 장애를 구분하였다. [재생 승인 #7](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/7) · [장면 전환 처리 #9](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/9)
+Emulator는 런처의 재생 승인을 받은 뒤 첫 프레임을 송출한다. 장면을 선택하거나 다시 재생할 때마다 요청 번호를 갱신하고, 마지막 선택 번호를 백엔드에 전달하여 장면 전환과 통신 장애를 구분하였다. [재생 승인 #7](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/7) · [장면 전환 처리 #9](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/9)
 
 ### Windows 파일 경로 및 실행 오류 처리
 
-한글 파일명을 입력할 때 발생하는 오류를 줄이기 위해 UI의 UTF-8 문자열을 Windows 파일 경로 형식으로 변환하고 저장 전에 파일명을 검사하도록 하였다. Emulator는 실행 파일 위치를 기준으로 폰트를 탐색하며, 서버 시작에 실패하면 오류가 발생한 단계와 주소, 포트, 오류 코드를 기록한다. [경로 처리 및 진단 #8](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/8)
+UI의 UTF-8 문자열을 Windows 파일 경로 형식으로 변환하고 저장 전에 파일명을 검사한다. Emulator는 실행 파일 위치를 기준으로 폰트를 탐색하며, 서버 시작에 실패하면 오류가 발생한 단계와 주소, 포트, 오류 코드를 기록한다. [경로 처리 및 진단 #8](https://github.com/jin-1031/CSE4186_ElevSafe_Radar_Tools/pull/8)
 
 ## 검증 결과
 
@@ -209,7 +209,7 @@ frame,timestamp_us,x,y,z,doppler,power,target_id
 
 원본 프레임 번호와 포인트 순서, 좌표, 단위, Target ID를 유지한다. `float32` 값은 `.9g` 형식으로 출력한다. Target 레코드 전체는 내보내지 않는다.
 
-`timestamp_us`는 선택한 세션의 첫 프레임을 0으로 두고 두 번째 프레임부터 `delta_us`를 누적한 값이다. 포인트가 없는 프레임도 시간 계산에 포함하되 CSV 행은 생성하지 않는다. 이전 형식의 `timestamp_ms`를 사용한 분석 코드는 시간 단위를 확인한다.
+`timestamp_us`는 선택한 세션의 첫 프레임을 0으로 두고 두 번째 프레임부터 `delta_us`를 누적한 값이다. 포인트가 없는 프레임도 시간 계산에 포함하되 CSV 행은 생성하지 않는다.
 
 Python 사용 예제는 `tools/pcr/example.py`, C++ 읽기 및 쓰기 코드는 `common/pcr/point_cloud_recorder.{h,cpp}`에 있다.
 
